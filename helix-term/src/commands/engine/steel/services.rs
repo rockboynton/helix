@@ -266,10 +266,11 @@ mod tests {
         engine.register_steel_module(
             "helix/components.scm".into(),
             r#"
-            (provide markdown-popup update-markdown-popup! markdown-popup-keybinding! markdown-code-block copy-text!
+            (provide markdown-popup update-markdown-popup! markdown-popup-keybinding! markdown-popup-actions! markdown-code-block copy-text!
                      switch-markdown-popup! restore-markdown-popup! test-popup-action test-restore-count)
             (define (markdown-popup . args) args)
             (define (update-markdown-popup! x) #f)
+            (define (markdown-popup-actions! popup actions) #f)
             (define test-actions (hash))
             (define restores 0)
             (define (markdown-popup-keybinding! popup key action)
@@ -371,8 +372,26 @@ mod tests {
         assert!(text.contains("A \\*name\\*"));
         assert!(text.contains("Body"));
         assert!(!text.contains("**Line:**"));
-        assert!(text.contains(">\n**Authored:**"));
-        assert!(text.contains("abcdef\n## Title\n\nBody\n**PR #123"));
+        assert!(text.starts_with("**A \\*name\\***\n*Oct 11, 2026 at 12:00 (UTC-07:00)*"));
+        assert!(text.contains("### Title\n\nBody\n**PR #123"));
+        assert!(!text.contains("a@example.com"));
+        assert!(!text.contains("abcdef"));
+        let labels = engine
+            .run(
+                r#"
+            (list (popup-links (hash 'commit "0123456789abcdef" 'remotes '())
+                               "owner/repo" '())
+                  (short-commit (hash 'commit "abc")))
+        "#,
+            )
+            .unwrap();
+        let labels = Value::try_from(labels.last().unwrap().clone()).unwrap();
+        assert_eq!(labels[0][0][0], "0123456");
+        assert_eq!(
+            labels[0][0][1],
+            "https://github.com/owner/repo/commit/0123456789abcdef"
+        );
+        assert_eq!(labels[1], "abc");
         let hints = engine
             .run(
                 r#"

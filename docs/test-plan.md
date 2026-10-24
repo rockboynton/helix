@@ -152,6 +152,9 @@ shared-buffer synchronization.
 ## 5. GitLens, blame and media
 
 - [ ] **Local blame:** on a committed fixture line, `Space B` opens compact details.
+  Author/date appear above the message; the footer shows a short hash and
+  `d diff` / `y hash` actions (without a remote, the hash labels the `y` action).
+  No patch appears until `d`. Long messages scroll while the footer stays visible.
   Near the screen bottom it expands upward. `y` copies the hash; `d`, then `d`
   returns from full diff with scroll/selection retained. This repo has no remote:
   local details should work without a token. `Space g b` independently toggles a

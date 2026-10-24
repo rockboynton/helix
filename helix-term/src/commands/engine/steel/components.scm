@@ -409,6 +409,11 @@
 ;; Tab selects a link, Enter opens it, Esc closes; Ctrl-d/u scrolls.
 (define markdown-popup helix.components.markdown-popup)
 
+(provide markdown-popup-actions!)
+;; Show compact labels for already-installed character bindings in the footer.
+;; (markdown-popup-actions! popup (list (list #\d "diff") (list #\y "hash")))
+(define markdown-popup-actions! helix.components.markdown-popup-actions!)
+
 (provide markdown-popup-keybinding!)
 ;; Add an unmodified character key and a zero-argument action to a popup.
 (define markdown-popup-keybinding! helix.components.markdown-popup-keybinding!)

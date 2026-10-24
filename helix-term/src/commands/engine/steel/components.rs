@@ -4,10 +4,10 @@ use helix_core::Position;
 use helix_view::{
     editor::StatusLineElement,
     extension::steel_implementations::CustomStatusElement,
-    graphics::{Color, CursorKind, Rect, UnderlineStyle},
+    graphics::{Color, CursorKind, Margin, Rect, UnderlineStyle},
     input::{Event, KeyEvent, MouseButton, MouseEvent},
     keyboard::{KeyCode, KeyModifiers},
-    theme::{Modifier, Style},
+    theme::{Modifier, Style, Theme},
     Editor, ViewId,
 };
 use steel::{
@@ -18,8 +18,8 @@ use steel::{
 use tokio::sync::Mutex;
 use tui::{
     buffer::Buffer,
-    text::{Span, Text},
-    widgets::{self, Block, BorderType, Borders, ListItem, Widget},
+    text::{Span, Spans, Text},
+    widgets::{self, Block, BorderType, Borders, ListItem, Paragraph, Widget, Wrap},
 };
 
 use crate::{
@@ -46,6 +46,7 @@ struct LinkedMarkdown {
     links: Vec<(String, String)>,
     selected: usize,
     keybindings: HashMap<char, (usize, RootedSteelVal)>,
+    actions: Vec<(char, String)>,
     previous_view: Option<(Box<LinkedMarkdown>, usize)>,
 }
 
@@ -67,17 +68,87 @@ impl LinkedMarkdown {
         *self = next;
     }
 
-    fn update_links(&mut self) {
-        self.markdown.contents.clear();
-        if !self.links.is_empty() {
-            let (label, url) = &self.links[self.selected];
-            self.markdown.contents.push_str(&format!(
-                "**Link {} of {}: {label}**\n{url}\n",
-                self.selected + 1,
-                self.links.len()
-            ));
+    fn sync_content(&mut self) {
+        self.markdown.contents.clone_from(&self.content);
+    }
+
+    fn action_row(&self, theme: Option<&Theme>) -> Text<'_> {
+        let normal = theme.map(|t| t.get("ui.text")).unwrap_or_default();
+        let selected = theme.map(|t| t.get("ui.menu.selected")).unwrap_or_default();
+        let mut spans = Vec::new();
+        // Keep the selected link visible even with many associated PRs.
+        let start = self
+            .selected
+            .saturating_sub(1)
+            .min(self.links.len().saturating_sub(3));
+        if start > 0 {
+            spans.push(Span::styled("...", normal));
         }
-        self.markdown.contents.push_str(&self.content);
+        for (index, (label, _)) in self.links.iter().enumerate().skip(start).take(3) {
+            if !spans.is_empty() {
+                spans.push(Span::styled(" | ", normal));
+            }
+            if index == self.selected {
+                spans.push(Span::styled(
+                    format!("[{label}]"),
+                    selected.add_modifier(Modifier::BOLD),
+                ));
+            } else {
+                spans.push(Span::styled(label.as_str(), normal));
+            }
+        }
+        if start + 3 < self.links.len() {
+            spans.push(Span::styled(" | ...", normal));
+        }
+        for (key, label) in &self.actions {
+            if !spans.is_empty() {
+                spans.push(Span::styled(" | ", normal));
+            }
+            spans.push(Span::styled(format!("{key} {label}"), normal));
+        }
+        if spans.is_empty() {
+            Text::default()
+        } else {
+            Text::from(Spans::from(spans))
+        }
+    }
+
+    fn action_height(&self, width: u16) -> u16 {
+        if self.links.is_empty() && self.actions.is_empty() {
+            return 0;
+        }
+        let actions = self.action_row(None);
+        let (_, height) = Paragraph::new(&actions)
+            .wrap(Wrap { trim: false })
+            .required_size(width.saturating_sub(2));
+        height.saturating_add(2)
+    }
+
+    fn render_actions(&self, area: Rect, frame: &mut Buffer, theme: &Theme) -> Rect {
+        let height = self
+            .action_height(area.width)
+            .min(area.height.saturating_sub(3));
+        let body = Rect {
+            height: area.height.saturating_sub(height),
+            ..area
+        };
+        if height == 0 || area.width <= 2 {
+            return body;
+        }
+        let footer = Rect::new(area.x, body.bottom(), area.width, height);
+        let separator = "-".repeat(footer.width.saturating_sub(2) as usize);
+        frame.set_stringn(
+            footer.x + 1,
+            footer.y,
+            &separator,
+            footer.width.saturating_sub(2) as usize,
+            theme.get("ui.window"),
+        );
+        let actions = self.action_row(Some(theme));
+        Paragraph::new(&actions)
+            .wrap(Wrap { trim: false })
+            .render(footer.inner(Margin::all(1)), frame);
+        body
     }
 
     fn cycle_link(&mut self, backwards: bool) {
@@ -86,7 +157,6 @@ impl LinkedMarkdown {
         }
         let step = if backwards { self.links.len() - 1 } else { 1 };
         self.selected = (self.selected + step) % self.links.len();
-        self.update_links();
     }
 
     fn selected_link(&self) -> Option<&str> {
@@ -99,22 +169,22 @@ impl LinkedMarkdown {
         };
         if let Some(index) = self.links.iter().position(|(_, url)| url == selected_url) {
             self.selected = index;
-            self.update_links();
         }
     }
 }
 
 impl Component for LinkedMarkdown {
     fn render(&mut self, area: Rect, frame: &mut Buffer, ctx: &mut compositor::Context) {
-        self.markdown.render(area, frame, ctx);
+        let body = self.render_actions(area, frame, &ctx.editor.theme);
+        self.markdown.render(body, frame, ctx);
     }
 
     fn required_size(&mut self, viewport: (u16, u16)) -> Option<(u16, u16)> {
         // Keep a stable wrapping width, but fit the height to actual content.
         // The outer popup retains selection/scroll and caps long content itself.
-        let width = viewport.0.min(90);
+        let width = viewport.0.min(72);
         let (_, text_height) = self.markdown.required_size((width, viewport.1))?;
-        Some((width, text_height))
+        Some((width, text_height.saturating_add(self.action_height(width))))
     }
 
     fn handle_event(
@@ -299,28 +369,25 @@ mod linked_markdown_tests {
                 .collect(),
             selected: 0,
             keybindings: Default::default(),
+            actions: Vec::new(),
             previous_view: None,
         };
-        popup.update_links();
+        popup.sync_content();
         popup
     }
 
     #[test]
-    fn tab_selection_is_visible_before_long_body_and_cycles_both_ways() {
+    fn tab_selection_is_visible_in_action_row_and_cycles_both_ways() {
         let mut popup = popup(&[
             ("PR #123", "https://github.com/o/r/pull/123"),
             ("Commit", "https://github.com/o/r/commit/abc"),
         ]);
-        assert!(popup
-            .markdown
-            .contents
-            .starts_with("**Link 1 of 2: PR #123**"));
+        assert_eq!(action_text(&popup), "[PR #123] | Commit");
+        assert!(popup.markdown.contents.starts_with("Long commit body"));
+        assert!(!popup.markdown.contents.contains("https://"));
         popup.cycle_link(false);
         assert_eq!(popup.selected, 1);
-        assert!(popup
-            .markdown
-            .contents
-            .starts_with("**Link 2 of 2: Commit**"));
+        assert_eq!(action_text(&popup), "PR #123 | [Commit]");
         popup.cycle_link(false);
         assert_eq!(popup.selected, 0);
         popup.cycle_link(true);
@@ -340,10 +407,7 @@ mod linked_markdown_tests {
         ]);
         enriched.preserve_selection(&previous);
         assert_eq!(enriched.selected, 1);
-        assert!(enriched
-            .markdown
-            .contents
-            .starts_with("**Link 2 of 2: Commit**"));
+        assert_eq!(action_text(&enriched), "PR #123 | [Commit]");
     }
 
     #[test]
@@ -357,15 +421,147 @@ mod linked_markdown_tests {
         assert_eq!(enriched.selected, 1);
         let mut loading = popup(&[]);
         loading.content = "Loading…".into();
-        loading.update_links();
+        loading.sync_content();
         let loading_size =
             crate::compositor::Component::required_size(&mut loading, (80, 24)).unwrap();
-        assert_eq!(loading_size, (80, 3));
+        assert_eq!(loading_size, (72, 3));
         // Large content keeps a real scroll height but a constant width.
         let enriched_size =
             crate::compositor::Component::required_size(&mut enriched, (80, 24)).unwrap();
-        assert_eq!(enriched_size.0, 80);
+        assert_eq!(enriched_size.0, 72);
         assert!(enriched_size.1 >= 24);
+    }
+
+    fn action_text(popup: &LinkedMarkdown) -> String {
+        popup
+            .action_row(None)
+            .lines
+            .iter()
+            .flat_map(|line| line.0.iter().map(|span| span.content.as_ref()))
+            .collect()
+    }
+
+    #[test]
+    fn action_row_keeps_labels_literal_and_wraps_in_narrow_panes() {
+        let mut popup = popup(&[
+            ("a1b2c3d", "https://github.com/o/r/commit/abc"),
+            ("PR #123 *literal*", "https://github.com/o/r/pull/123"),
+        ]);
+        popup.actions = vec![('d', "diff".into()), ('y', "hash".into())];
+        assert_eq!(
+            action_text(&popup),
+            "[a1b2c3d] | PR #123 *literal* | d diff | y hash"
+        );
+        assert!(popup.action_height(24) > popup.action_height(72));
+        popup.cycle_link(false);
+        assert_eq!(
+            action_text(&popup),
+            "a1b2c3d | [PR #123 *literal*] | d diff | y hash"
+        );
+        popup.switch_view(self::popup(&[]), 4);
+        assert_eq!(popup.restore_view(), Some(4));
+        assert_eq!(popup.actions, [('d', "diff".into()), ('y', "hash".into())]);
+        assert_eq!(popup.selected, 1);
+    }
+
+    #[test]
+    fn footer_renders_below_scrolling_body_without_clipping_wrapped_actions() {
+        use helix_view::{
+            graphics::{Margin, Rect},
+            theme::Theme,
+        };
+        use tui::{
+            buffer::Buffer,
+            widgets::{Paragraph, Widget, Wrap},
+        };
+        let mut popup = popup(&[
+            ("a1b2c3d", "https://github.com/o/r/commit/abc"),
+            ("PR #123", "https://github.com/o/r/pull/123"),
+        ]);
+        popup.actions = vec![('d', "diff".into()), ('y', "hash".into())];
+        for width in [24, 32, 72] {
+            let area = Rect::new(0, 0, width, 12);
+            let mut footers = Vec::new();
+            for scroll in [0, 50] {
+                let mut buffer = Buffer::empty(area);
+                let body = popup.render_actions(area, &mut buffer, &Theme::default());
+                let text = popup.markdown.parse(None);
+                Paragraph::new(&text)
+                    .wrap(Wrap { trim: false })
+                    .scroll((scroll, 0))
+                    .render(body.inner(Margin::all(1)), &mut buffer);
+                let footer: String = (body.bottom()..area.bottom())
+                    .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+                    .map(|pos| buffer[pos].symbol.as_str())
+                    .collect();
+                assert!(footer.contains("[a1b2c3d]"), "{footer}");
+                assert!(footer.contains("y hash"), "{footer}");
+                footers.push(footer);
+            }
+            assert_eq!(footers[0], footers[1]);
+        }
+    }
+
+    #[test]
+    fn many_pr_links_keep_the_selected_link_in_the_compact_row() {
+        let mut popup = popup(&[]);
+        popup.links = (1..=20)
+            .map(|number| {
+                (
+                    format!("PR #{number}"),
+                    format!("https://github.com/o/r/pull/{number}"),
+                )
+            })
+            .collect();
+        for selected in 0..20 {
+            popup.selected = selected;
+            let row = action_text(&popup);
+            assert!(row.contains(&format!("[PR #{}]", selected + 1)), "{row}");
+            assert!(row.len() < 50, "{row}");
+        }
+    }
+
+    #[test]
+    fn scheme_action_labels_reach_the_native_popup_footer() {
+        use steel::{
+            rvals::IntoSteelVal,
+            steel_vm::{engine::Engine, register_fn::RegisterFn},
+        };
+        let mut popup = popup(&[]);
+        popup.content = "Ready".into();
+        popup.sync_content();
+        let component = super::WrappedDynComponent {
+            inner: Some(Box::new(crate::ui::Popup::new("test-popup", popup))),
+        };
+        let mut engine = Engine::new();
+        engine.register_value(super::CTX, steel::SteelVal::Void);
+        engine.register_value(super::CONFIG, steel::SteelVal::Void);
+        engine.register_module(super::helix_component_module(false).0);
+        engine.register_value("test-popup", component.into_steelval().unwrap());
+        engine.register_fn(
+            "test-footer",
+            |component: &mut super::WrappedDynComponent| {
+                let popup = component
+                    .inner
+                    .as_mut()
+                    .unwrap()
+                    .as_any_mut()
+                    .downcast_mut::<crate::ui::Popup<LinkedMarkdown>>()
+                    .unwrap();
+                action_text(popup.contents())
+            },
+        );
+        let result = engine
+            .run(
+                r#"
+            (require-builtin helix/components)
+            (markdown-popup-actions! test-popup (list (list #\d "diff") (list #\y "hash")))
+            (test-footer test-popup)
+        "#,
+            )
+            .unwrap();
+        let text = serde_json::Value::try_from(result.last().unwrap().clone()).unwrap();
+        assert_eq!(text, "d diff | y hash");
     }
 
     #[test]
@@ -373,7 +569,7 @@ mod linked_markdown_tests {
         let mut popup = popup(&[]);
         popup.content =
             "# Blame\n\nAuthor: Test\nCommit: abc\n\n## Title\n\nBody\n\nPR: verified".into();
-        popup.update_links();
+        popup.sync_content();
         let compact = popup.markdown.parse(None);
         assert_eq!(compact.lines.len(), 9);
         let empty_rows: Vec<_> = compact
@@ -753,9 +949,10 @@ pub fn helix_component_module(generate_sources: bool) -> (BuiltInModule, String)
                     links,
                     selected: 0,
                     keybindings: HashMap::new(),
+                    actions: Vec::new(),
                     previous_view: None,
                 };
-                markdown.update_links();
+                markdown.sync_content();
                 Ok(WrappedDynComponent {
                     inner: Some(Box::new(
                         ui::Popup::new("steel-markdown-links", markdown)
@@ -763,6 +960,23 @@ pub fn helix_component_module(generate_sources: bool) -> (BuiltInModule, String)
                             .auto_close(true),
                     )),
                 })
+            },
+        )
+        .register_fn(
+            "markdown-popup-actions!",
+            |component: &mut WrappedDynComponent, actions: Vec<(char, String)>| {
+                if let Some(popup) = component.inner.as_mut().and_then(|inner| {
+                    inner
+                        .as_any_mut()
+                        .downcast_mut::<ui::Popup<LinkedMarkdown>>()
+                }) {
+                    popup.contents_mut().actions = actions
+                        .into_iter()
+                        .map(|(key, label)| {
+                            (key, label.chars().filter(|c| !c.is_control()).collect())
+                        })
+                        .collect();
+                }
             },
         )
         .register_fn(

@@ -58,10 +58,11 @@ and trusted-project Steel overrides without starting the terminal UI or language
 
 ### What the popup shows
 
-- The current line's commit author and email.
+- The current line's commit author in a compact header.
 - A human-readable authored date and time, including the original timezone
   (for example, `Oct 11, 2026 at 01:49 (UTC-07:00)`).
-- The full commit SHA, commit title, and commit-message body.
+- The commit title and commit-message body, with an abbreviated SHA in the action row.
+  Press **y** for the full SHA.
 - Associated GitHub PR numbers, titles, and open/closed/merged status.
 - Selectable commit and PR links, with the commit selected initially when available.
 - Immediate PR hints from recognizable `Title (#123)` or merge-commit messages.
@@ -69,10 +70,16 @@ and trusted-project Steel overrides without starting the terminal UI or language
 - Original upstream PR hints from `Source:` provenance in ported commits.
   `Source:` is part of the commit message, not an extra metadata service.
 
-There is no separate line-number section or keybinding hint line in the popup.
-The layout is compact, with blank rows before headings and between headings and
-their body. Height fits the content; long content scrolls. Near the bottom of the
-screen, the popup prefers to expand upward when that offers more room.
+The author/date header sits above the commit message. A separate action row below
+the message shows the commit and PR links, with the selected link in brackets,
+plus **d diff** and **y hash**. Without a commit link, the short SHA labels the
+**y** action instead. With many PRs, the footer shows up to three links around
+the current selection; **Tab** still cycles through every link.
+Full URLs do not take up popup space; **c** copies
+the selected URL. The action row stays visible while long content scrolls and
+wraps in narrow panes. There is no line-number section or Commit/Diff tab bar.
+Height fits the content, up to 72 columns wide. Near the bottom of the screen,
+the popup prefers to expand upward when that offers more room.
 
 ### Controls
 

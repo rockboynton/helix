@@ -165,12 +165,9 @@
 
 (define (format-blame data pulls note)
   (string-append
-    "# Line blame\n\n"
-    "**Author:** " (literal-text (text-field data 'author "Unknown"))
-    " <" (literal-text (text-field data 'email "unknown email")) ">\n"
-    "**Authored:** " (human-datetime (text-field data 'datetime "Unknown")) "\n"
-    "**Commit:** " (text-field data 'commit "Unknown") "\n"
-    "## " (literal-text (text-field data 'title "Untitled commit")) "\n\n"
+    "**" (literal-text (text-field data 'author "Unknown")) "**\n"
+    "*" (human-datetime (text-field data 'datetime "Unknown")) "*\n\n"
+    "### " (literal-text (text-field data 'title "Untitled commit")) "\n\n"
     (let ([body (trim-end-matches (text-field data 'body "") "\n")])
       (if (equal? body "") "" (string-append (literal-text body) "\n")))
     (apply string-append
@@ -182,10 +179,14 @@
                                       (text-field pr 'state "unknown"))) ")\n")) pulls))
     note))
 
+(define (short-commit data)
+  (let ([commit (text-field data 'commit "Unknown")])
+    (substring commit 0 (min 7 (string-length commit)))))
+
 (define (popup-links data repo pulls)
   (append
     (if repo
-        (list (list "Commit" (string-append (repository-url
+        (list (list (short-commit data) (string-append (repository-url
                                            (or (repository-from-remotes (reverse (hash-ref data 'remotes))) repo)) "/commit/"
                                            (hash-ref data 'commit))))
         '())
@@ -202,6 +203,8 @@
         (markdown-popup-keybinding! popup #\d (lambda () (show-diff! snapshot)))
         (markdown-popup-keybinding! popup #\y
           (lambda () (copy-text! (hash-ref data 'commit) "Commit hash")))
+        (markdown-popup-actions! popup
+          (list (list #\d "diff") (list #\y (if repo "hash" (short-commit data)))))
         (if showing-diff?
             (set! pending-blame-update popup)
             (update-markdown-popup! popup))))))
@@ -223,6 +226,7 @@
           (update-markdown-popup! pending-blame-update)
           (set! pending-blame-update #f))
         (set-status! "Line blame ready")))
+    (markdown-popup-actions! popup (list (list #\d "back") (list #\y "hash")))
     popup))
 
 (define (show-diff! snapshot)
