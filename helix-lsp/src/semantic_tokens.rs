@@ -4,7 +4,7 @@ use crate::{
     util::{lsp_pos_to_pos, pos_to_lsp_pos},
     OffsetEncoding,
 };
-use helix_core::Rope;
+use helix_core::{line_ending::line_end_char_index, Assoc, ChangeSet, Rope};
 use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -157,6 +157,48 @@ pub fn options(capabilities: &lsp::ServerCapabilities) -> Option<&lsp::SemanticT
     }
 }
 
+/// Move highlights through an edit so they stay on screen until the server
+/// sends fresh tokens. The rules follow the VS Code semantic token store:
+///
+/// - Text typed inside a span makes the span grow.
+/// - Word characters typed at either edge of a span join the span. Other text
+///   typed at an edge stays outside it.
+/// - A deletion makes a span shrink. A span that the deletion covers goes.
+/// - A line break typed inside a span cuts the span at the break.
+///
+/// `text` is the document after the edit.
+pub fn map_through(highlights: &mut Vec<Highlight>, changes: &ChangeSet, text: &Rope) {
+    let lengths: Vec<usize> = highlights.iter().map(|span| span.range.len()).collect();
+    changes.update_positions(highlights.iter_mut().flat_map(|span| {
+        [
+            (&mut span.range.start, Assoc::BeforeWord),
+            (&mut span.range.end, Assoc::AfterWord),
+        ]
+    }));
+    let mut lengths = lengths.into_iter();
+    let mut previous_end = 0;
+    highlights.retain_mut(|span| {
+        let old_length = lengths.next().unwrap_or_default();
+        // Two spans that touched before the edit can both take the same word
+        // character. The first span keeps it.
+        span.range.start = span.range.start.max(previous_end);
+        if span.range.start >= span.range.end {
+            return false;
+        }
+        // Only a span that grew can now contain a line break.
+        if span.range.len() > old_length {
+            let line = text.char_to_line(span.range.start);
+            let line_end = line_end_char_index(&text.slice(..), line);
+            span.range.end = span.range.end.min(line_end);
+            if span.range.start >= span.range.end {
+                return false;
+            }
+        }
+        previous_end = span.range.end;
+        true
+    });
+}
+
 /// Decode relative positions against the exact text snapshot that was sent.
 /// Invalid, overlapping or multiline tokens are discarded defensively.
 pub fn decode(
@@ -285,5 +327,66 @@ mod tests {
         assert_eq!(scope("variable", 2, &legend), Some("variable.mutable"));
         assert_eq!(scope("type", 4, &legend), Some("type.builtin"));
         assert_eq!(scope("not-a-token-type", 0, &legend), None);
+    }
+
+    /// Apply one edit to `text`, map spans through it, and give the text that
+    /// each surviving span covers.
+    fn mapped(text: &str, spans: &[Range<usize>], edits: &[(usize, usize, &str)]) -> Vec<String> {
+        use helix_core::Transaction;
+        let text = Rope::from_str(text);
+        let mut highlights = spans
+            .iter()
+            .map(|range| Highlight {
+                range: range.clone(),
+                scope: "type",
+            })
+            .collect();
+        let edit = Transaction::change(
+            &text,
+            edits
+                .iter()
+                .map(|&(from, to, insert)| (from, to, (!insert.is_empty()).then(|| insert.into()))),
+        );
+        let mut edited = text.clone();
+        assert!(edit.apply(&mut edited));
+        map_through(&mut highlights, edit.changes(), &edited);
+        highlights
+            .iter()
+            .map(|span| edited.slice(span.range.clone()).to_string())
+            .collect()
+    }
+
+    #[test]
+    fn edits_resize_spans_like_vscode() {
+        let text = "foo bar\n";
+        for (edits, expected) in [
+            // Text before or after a span moves it and keeps its size.
+            (vec![(0, 0, "// ")], vec!["foo", "bar"]),
+            // Typing inside a span makes it grow.
+            (vec![(1, 1, "xy")], vec!["fxyoo", "bar"]),
+            // A word character at either edge makes the span grow.
+            (vec![(3, 3, "x")], vec!["foox", "bar"]),
+            (vec![(0, 0, "x")], vec!["xfoo", "bar"]),
+            // Other text at an edge stays outside the span.
+            (vec![(3, 3, "(")], vec!["foo", "bar"]),
+            (vec![(0, 0, " ")], vec!["foo", "bar"]),
+            // A deletion makes the span shrink, or removes it when it covers it.
+            (vec![(1, 2, "")], vec!["fo", "bar"]),
+            (vec![(0, 3, "")], vec!["bar"]),
+            (vec![(2, 5, "")], vec!["fo", "ar"]),
+            // A replacement inside the span keeps its color.
+            (vec![(1, 2, "X")], vec!["fXo", "bar"]),
+            // A line break cuts the span at the break.
+            (vec![(1, 1, "\n")], vec!["f", "bar"]),
+            // Two spans that touch must not overlap after an edit.
+            (vec![(3, 4, "")], vec!["foo", "bar"]),
+        ] {
+            assert_eq!(mapped(text, &[0..3, 4..7], &edits), expected, "{edits:?}");
+        }
+        // A word character between two touching spans joins the first one.
+        assert_eq!(
+            mapped("foobar", &[0..3, 3..6], &[(3, 3, "x")]),
+            ["foox", "bar"]
+        );
     }
 }

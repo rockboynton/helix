@@ -109,10 +109,12 @@ pub(super) fn register_hooks() {
         Ok(())
     });
     register_hook!(move |event: &mut DocumentDidChange<'_>| {
-        // Never display an old server snapshot at new text positions. Syntax
-        // colors are still immediate while the replacement request is debounced.
+        // Move the old colors through the edit and resize the spans that the
+        // edit touches. The colors stay on screen until the debounced request
+        // replaces them.
         event.doc.semantic_token_controller.cancel();
-        event.doc.semantic_highlights.clear();
+        let text = event.doc.text().clone();
+        semantic_tokens::map_through(&mut event.doc.semantic_highlights, event.changes, &text);
         if !event.ghost_transaction
             && event.doc.config.load().lsp.enable
             && event.doc.config.load().lsp.semantic_tokens

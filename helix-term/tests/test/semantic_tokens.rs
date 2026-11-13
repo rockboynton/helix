@@ -79,13 +79,31 @@ language-servers = ["semantic-test"]
         if expected == "foo" {
             let view = app.editor.tree.focus;
             let doc = app.editor.document_mut(id).unwrap();
+            // An edit before the token keeps its color at the moved position.
+            let insert = Transaction::change(doc.text(), [(0, 0, Some("\n".into()))].into_iter());
+            doc.apply(&insert, view);
+            assert!(
+                doc.semantic_highlights
+                    .iter()
+                    .any(|span| span.scope == "type"
+                        && doc.text().slice(span.range.clone()) == "foo"),
+                "an edit outside a span must keep it on screen"
+            );
+            // An edit that renames the token keeps its color on the new name
+            // until the server replies.
             let replacement = Rope::from_str("// 😀\nfn bar() {}\n");
             let edit: Transaction = helix_core::diff::compare_ropes(doc.text(), &replacement);
             doc.apply(&edit, view);
-            assert!(
-                doc.semantic_highlights.is_empty(),
-                "old positions must not survive an edit"
+            assert_eq!(
+                doc.semantic_highlights
+                    .iter()
+                    .map(|span| doc.text().slice(span.range.clone()).to_string())
+                    .collect::<Vec<_>>(),
+                ["bar"],
+                "an edited span must resize and keep its color"
             );
+            // Remove the mapped span, so that the next loop sees the server reply.
+            doc.semantic_highlights.clear();
         }
     }
     let messages = std::fs::read_to_string(log)?;
