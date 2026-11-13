@@ -52,6 +52,7 @@ pub fn render_document<'h>(
     offset: ViewPosition,
     doc_annotations: &TextAnnotations,
     syntax_highlighter: impl Into<SyntaxHighlights<'h>>,
+    semantic_highlights: Vec<syntax::OverlayHighlights>,
     overlay_highlights: Vec<syntax::OverlayHighlights>,
     theme: &Theme,
     decorations: DecorationManager,
@@ -72,6 +73,7 @@ pub fn render_document<'h>(
         &text_format.unwrap_or_else(|| doc.text_format(viewport.width, Some(theme))),
         doc_annotations,
         syntax_highlighter,
+        semantic_highlights,
         overlay_highlights,
         theme,
         decorations,
@@ -86,6 +88,9 @@ pub fn render_text<'h>(
     text_fmt: &TextFormat,
     text_annotations: &TextAnnotations,
     syntax_highlighter: impl Into<SyntaxHighlights<'h>>,
+    // Language-server colors belong to the syntax layer. Whitespace and
+    // overlay styles go on top of them, as they go on top of Tree-sitter.
+    semantic_highlights: Vec<syntax::OverlayHighlights>,
     overlay_highlights: Vec<syntax::OverlayHighlights>,
     theme: &Theme,
     mut decorations: DecorationManager,
@@ -103,6 +108,7 @@ pub fn render_text<'h>(
         DocumentFormatter::new_at_prev_checkpoint(text, text_fmt, text_annotations, anchor);
     let mut syntax_highlighter =
         SyntaxHighlighter::new(syntax_highlighter.into(), text, theme, renderer.text_style);
+    let mut semantic_highlighter = OverlayHighlighter::new(semantic_highlights, theme);
     let mut overlay_highlighter = OverlayHighlighter::new(overlay_highlights, theme);
 
     let mut last_line_pos = LinePos {
@@ -165,6 +171,9 @@ pub fn render_text<'h>(
         while grapheme.char_idx >= syntax_highlighter.pos {
             syntax_highlighter.advance();
         }
+        while grapheme.char_idx >= semantic_highlighter.pos {
+            semantic_highlighter.advance();
+        }
         while grapheme.char_idx >= overlay_highlighter.pos {
             overlay_highlighter.advance();
         }
@@ -180,7 +189,7 @@ pub fn render_text<'h>(
             }
         } else {
             GraphemeStyle {
-                syntax_style: syntax_highlighter.style,
+                syntax_style: syntax_highlighter.style.patch(semantic_highlighter.style),
                 overlay_style: overlay_highlighter.style,
             }
         };

@@ -94,6 +94,7 @@ pub fn render_removed(
                 &helix_core::text_annotations::TextAnnotations::default(),
                 highlighter,
                 Vec::new(),
+                Vec::new(),
                 theme,
                 decorations,
                 Some(format),

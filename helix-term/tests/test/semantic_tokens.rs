@@ -148,6 +148,97 @@ async fn semantic_tokens_range_only_server_round_trip() -> anyhow::Result<()> {
     exercise("range").await
 }
 
+/// A semantic token can cover a space. The visible space symbol must keep the
+/// whitespace color, as it does inside a Tree-sitter highlight.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn semantic_tokens_keep_whitespace_style() -> anyhow::Result<()> {
+    use helix_view::editor::{WhitespaceRender, WhitespaceRenderValue};
+    use helix_view::graphics::{Color, Style};
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("source.rs");
+    let log = directory.path().join("requests.jsonl");
+    // The fixture server colors the three characters after "fn ": "a b".
+    std::fs::write(&source, "fn a b\n")?;
+    let server =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../contrib/semantic-token-test-server.py");
+    let overrides = format!(
+        r#"
+[language-server.semantic-test]
+command = "python3"
+args = [{server:?}, "full", {log:?}]
+[[language]]
+name = "rust"
+language-servers = ["semantic-test"]
+"#
+    );
+    let mut config = helpers::test_config();
+    config.editor.lsp.enable = true;
+    config.editor.lsp.shared = false;
+    config.editor.whitespace.render = WhitespaceRender::Basic(WhitespaceRenderValue::All);
+    let mut app = helpers::AppBuilder::new()
+        .with_config(config)
+        .with_lang_loader(helpers::test_syntax_loader(Some(overrides)))
+        .with_file(&source, None)
+        .build()?;
+    let id = app.editor.document_id_by_path(&source).unwrap();
+    let token = Color::Rgb(17, 34, 51);
+    let whitespace = Color::Rgb(68, 85, 102);
+    app.editor
+        .theme
+        .set("type".into(), Style::default().fg(token));
+    app.editor.theme.set(
+        "ui.virtual.whitespace".into(),
+        Style::default().fg(whitespace),
+    );
+    let (_tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut input = tokio_stream::wrappers::UnboundedReceiverStream::new(rx);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while !app
+        .editor
+        .document(id)
+        .unwrap()
+        .semantic_highlights
+        .iter()
+        .any(|span| span.range == (3..6))
+    {
+        anyhow::ensure!(
+            tokio::time::Instant::now() < deadline,
+            "no semantic color for \"a b\""
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        anyhow::ensure!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                app.event_loop_until_idle(&mut input)
+            )
+            .await?,
+            "editor exited"
+        );
+    }
+    let surface = app.test_surface();
+    let row = (surface.area.top()..surface.area.bottom())
+        .find(|&y| {
+            let line: String = (surface.area.left()..surface.area.right())
+                .map(|x| surface[(x, y)].symbol.as_str())
+                .collect();
+            line.contains("a·b")
+        })
+        .expect("the token line must be visible");
+    let x = (surface.area.left()..surface.area.right())
+        .find(|&x| {
+            surface[(x, row)].symbol.as_str() == "a" && surface[(x + 1, row)].symbol.as_str() == "·"
+        })
+        .unwrap();
+    assert_eq!(surface[(x, row)].fg, token, "the token keeps its color");
+    assert_eq!(
+        surface[(x + 1, row)].fg,
+        whitespace,
+        "a space inside a semantic token keeps the whitespace color"
+    );
+    helpers::test_key_sequence(&mut app, Some(":qa!<ret>"), None, true).await?;
+    Ok(())
+}
+
 /// Optional native check against a real server, never the developer's project.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn semantic_tokens_real_rust_analyzer() -> anyhow::Result<()> {

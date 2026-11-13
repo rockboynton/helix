@@ -183,6 +183,7 @@ impl EditorView {
             let syntax_highlighter =
                 Self::doc_syntax_highlighter(doc, syntax_anchor, syntax_height, &loader);
             let mut overlays = Vec::new();
+            let mut semantic_highlights = Vec::new();
 
             if config.lsp.semantic_tokens {
                 let end = doc.text().line_to_char(
@@ -201,7 +202,7 @@ impl EditorView {
                             .map(|highlight| (highlight, span.range.clone()))
                     })
                     .collect();
-                overlays.push(OverlayHighlights::Heterogenous { highlights });
+                semantic_highlights.push(OverlayHighlights::Heterogenous { highlights });
             }
 
             if doc.inline_diff.is_some() {
@@ -310,6 +311,7 @@ impl EditorView {
                 view_offset,
                 &text_annotations,
                 syntax_highlighter,
+                semantic_highlights,
                 overlays,
                 theme,
                 decorations,

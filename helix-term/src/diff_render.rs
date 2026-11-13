@@ -1302,6 +1302,7 @@ impl Renderer {
             &TextAnnotations::default(),
             highlighter,
             Vec::new(),
+            Vec::new(),
             &self.theme,
             decorations,
             Some(format),
