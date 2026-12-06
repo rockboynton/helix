@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "colibri";
             const default_dark_theme = "colibri";
-            window.path_to_searchindex_js = "../searchindex-0293515e.js";
+            window.path_to_searchindex_js = "../searchindex-d5f176ee.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-467877a3.js"></script>
@@ -341,6 +341,9 @@ guarantee. Use private benchmark caches; do not clear your normal caches.</li>
 <h2 id="5-gitlens-blame-and-media"><a class="header" href="#5-gitlens-blame-and-media">5. GitLens, blame and media</a></h2>
 <ul>
 <li><input disabled="" type="checkbox"> <strong>Local blame:</strong> on a committed fixture line, <code>Space B</code> opens compact details.
+Author/date appear above the message; the footer shows a short hash and
+<code>d diff</code> / <code>y hash</code> actions (without a remote, the hash labels the <code>y</code> action).
+No patch appears until <code>d</code>. Long messages scroll while the footer stays visible.
 Near the screen bottom it expands upward. <code>y</code> copies the hash; <code>d</code>, then <code>d</code>
 returns from full diff with scroll/selection retained. This repo has no remote:
 local details should work without a token. <code>Space g b</code> independently toggles a

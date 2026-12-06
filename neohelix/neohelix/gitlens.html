@@ -36,7 +36,7 @@
             const path_to_root = "../";
             const default_light_theme = "colibri";
             const default_dark_theme = "colibri";
-            window.path_to_searchindex_js = "../searchindex-0293515e.js";
+            window.path_to_searchindex_js = "../searchindex-d5f176ee.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-467877a3.js"></script>
@@ -230,10 +230,11 @@ project trust. Missing TOML files use built-in defaults. <code>--health</code> i
 and trusted-project Steel overrides without starting the terminal UI or language servers.</p>
 <h3 id="what-the-popup-shows"><a class="header" href="#what-the-popup-shows">What the popup shows</a></h3>
 <ul>
-<li>The current line’s commit author and email.</li>
+<li>The current line’s commit author in a compact header.</li>
 <li>A human-readable authored date and time, including the original timezone
 (for example, <code>Oct 11, 2026 at 01:49 (UTC-07:00)</code>).</li>
-<li>The full commit SHA, commit title, and commit-message body.</li>
+<li>The commit title and commit-message body, with an abbreviated SHA in the action row.
+Press <strong>y</strong> for the full SHA.</li>
 <li>Associated GitHub PR numbers, titles, and open/closed/merged status.</li>
 <li>Selectable commit and PR links, with the commit selected initially when available.</li>
 <li>Immediate PR hints from recognizable <code>Title (#123)</code> or merge-commit messages.
@@ -241,10 +242,16 @@ These are explicitly unverified until GitHub confirms the association.</li>
 <li>Original upstream PR hints from <code>Source:</code> provenance in ported commits.
 <code>Source:</code> is part of the commit message, not an extra metadata service.</li>
 </ul>
-<p>There is no separate line-number section or keybinding hint line in the popup.
-The layout is compact, with blank rows before headings and between headings and
-their body. Height fits the content; long content scrolls. Near the bottom of the
-screen, the popup prefers to expand upward when that offers more room.</p>
+<p>The author/date header sits above the commit message. A separate action row below
+the message shows the commit and PR links, with the selected link in brackets,
+plus <strong>d diff</strong> and <strong>y hash</strong>. Without a commit link, the short SHA labels the
+<strong>y</strong> action instead. With many PRs, the footer shows up to three links around
+the current selection; <strong>Tab</strong> still cycles through every link.
+Full URLs do not take up popup space; <strong>c</strong> copies
+the selected URL. The action row stays visible while long content scrolls and
+wraps in narrow panes. There is no line-number section or Commit/Diff tab bar.
+Height fits the content, up to 72 columns wide. Near the bottom of the screen,
+the popup prefers to expand upward when that offers more room.</p>
 <h3 id="controls"><a class="header" href="#controls">Controls</a></h3>
 <div class="table-wrapper">
 <table>
