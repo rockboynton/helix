@@ -1256,10 +1256,6 @@ impl Application {
                         // do nothing
                     }
                     Notification::Exit => {
-                        let status =
-                            format!("Language server exited: {}", language_server!().name());
-                        self.editor.set_status(status);
-
                         // LSPs may produce diagnostics for files that haven't been opened in helix,
                         // we need to clear those and remove the entries from the list if this leads to
                         // an empty diagnostic list for said files
@@ -1275,6 +1271,13 @@ impl Application {
                         for doc in self.editor.documents_mut() {
                             doc.clear_diagnostics_for_language_server(server_id);
                         }
+
+                        // Restarting can unregister a server before its exit notification arrives.
+                        let Some(server) = self.editor.language_server_by_id(server_id) else {
+                            return;
+                        };
+                        let status = format!("Language server exited: {}", server.name());
+                        self.editor.set_status(status);
 
                         helix_event::dispatch(helix_view::events::LanguageServerExited {
                             editor: &mut self.editor,
